@@ -9,7 +9,7 @@ import {
 } from "../core/constants";
 
 export const DEFAULT_SETTINGS: SettingsV1 = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   enabled: true,
   defaultSpeed: NORMAL_SPEED,
   preferredSpeed: DEFAULT_PREFERRED_SPEED,

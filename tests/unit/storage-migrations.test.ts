@@ -9,13 +9,33 @@ describe("Storage Migrations & Validation", () => {
     expect(result1).toEqual(DEFAULT_SETTINGS);
 
     const result2 = migrateSettings({});
-    expect(result2.schemaVersion).toBe(1);
+    expect(result2.schemaVersion).toBe(2);
     expect(result2.defaultSpeed).toBe(1.0);
     expect(result2.shortcuts).toHaveLength(DEFAULT_SETTINGS.shortcuts.length);
   });
 
+  it("resets pre-v2 saved HUD positions to the top-left anchor", () => {
+    const result = migrateSettings({
+      schemaVersion: 1,
+      overlay: { position: { xRatio: 0.6, yRatio: 0.4 } },
+    });
+
+    expect(result.schemaVersion).toBe(2);
+    expect(result.overlay.position).toEqual({ xRatio: 0.02, yRatio: 0.02 });
+  });
+
+  it("preserves v2 saved HUD positions", () => {
+    const result = migrateSettings({
+      schemaVersion: 2,
+      overlay: { position: { xRatio: 0.6, yRatio: 0.4 } },
+    });
+
+    expect(result.overlay.position).toEqual({ xRatio: 0.6, yRatio: 0.4 });
+  });
+
   it("clamps out-of-bounds speeds and numbers", () => {
     const raw = {
+      schemaVersion: 2,
       defaultSpeed: 999,
       preferredSpeed: -5,
       speedStep: 50,

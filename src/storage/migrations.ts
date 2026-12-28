@@ -65,7 +65,7 @@ export function migrateSettings(raw: unknown): SettingsV1 {
     if (typeof ov.enabled === "boolean") {
       settings.overlay.enabled = ov.enabled;
     }
-    if (ov.position && typeof ov.position === "object") {
+    if (data.schemaVersion === 2 && ov.position && typeof ov.position === "object") {
       const pos = ov.position as Record<string, unknown>;
       if (typeof pos.xRatio === "number" && Number.isFinite(pos.xRatio)) {
         settings.overlay.position.xRatio = clamp(pos.xRatio, 0, 0.95);

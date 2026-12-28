@@ -25,7 +25,7 @@ export interface CompatibilitySettings {
 }
 
 export interface SettingsV1 {
-  schemaVersion: 1;
+  schemaVersion: 2;
   enabled: boolean;
   defaultSpeed: number;
   preferredSpeed: number;
