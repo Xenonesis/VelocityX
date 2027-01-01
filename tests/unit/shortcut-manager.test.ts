@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { ShortcutManager, isEditableTarget, ShortcutBinding } from "@/core/shortcut-manager";
+import {
+  ShortcutManager,
+  DEFAULT_SHORTCUTS,
+  isEditableTarget,
+  ShortcutBinding,
+  detectShortcutConflicts,
+} from "@/core/shortcut-manager";
 import { ActionHandler } from "@/core/action-handler";
 import { MediaRegistry } from "@/core/media-registry";
 import { SelectionManager } from "@/core/selection-manager";
@@ -76,19 +82,24 @@ describe("ShortcutManager & Input Safety", () => {
     manager.detach();
   });
 
-  it("handles marker set (KeyM) and jump (KeyJ)", () => {
+  it("handles marker set (Shift+M) and jump (Shift+J)", () => {
     const manager = new ShortcutManager(actionHandler);
     manager.attach(window);
 
     video.currentTime = 77;
-    fireKeyDown(window, "KeyM");
+    fireKeyDown(window, "KeyM", { shiftKey: true });
     expect(controller.markerTime).toBe(77);
 
     video.currentTime = 10;
-    fireKeyDown(window, "KeyJ");
+    fireKeyDown(window, "KeyJ", { shiftKey: true });
     expect(video.currentTime).toBe(77);
 
     manager.detach();
+  });
+
+  it("has zero default conflicts including YouTube player keys", () => {
+    const conflicts = detectShortcutConflicts(DEFAULT_SHORTCUTS);
+    expect(conflicts.size).toBe(0);
   });
 
   it("never executes shortcuts when typing in editable targets", () => {
@@ -168,5 +179,18 @@ describe("ShortcutManager & Input Safety", () => {
     expect(controller.desiredRate).toBe(1.5);
 
     manager.detach();
+  });
+
+  it("detects duplicate bindings and YouTube native key conflicts", () => {
+    const shortcuts: ShortcutBinding[] = [
+      { id: "a", action: { type: "speed.increase" }, code: "KeyD", ctrl: false, alt: false, shift: false, meta: false, enabled: true },
+      { id: "b", action: { type: "speed.decrease" }, code: "KeyD", ctrl: false, alt: false, shift: false, meta: false, enabled: true },
+      { id: "c", action: { type: "silence.skip.toggle" }, code: "KeyK", ctrl: false, alt: false, shift: false, meta: false, enabled: true },
+    ];
+
+    const conflicts = detectShortcutConflicts(shortcuts);
+    expect(conflicts.get("a")?.some((c) => c.kind === "duplicate")).toBe(true);
+    expect(conflicts.get("b")?.some((c) => c.kind === "duplicate")).toBe(true);
+    expect(conflicts.get("c")?.some((c) => c.kind === "youtube")).toBe(true);
   });
 });

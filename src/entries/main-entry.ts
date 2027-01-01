@@ -5,17 +5,32 @@ import { MediaRegistry } from "../core/media-registry";
 import { MediaController } from "../core/media-controller";
 import { SelectionManager } from "../core/selection-manager";
 import { ActionHandler, MediaAction } from "../core/action-handler";
-import { ShortcutManager } from "../core/shortcut-manager";
+import { ShortcutBinding, ShortcutManager } from "../core/shortcut-manager";
 import { IntentClassifier } from "../core/intent-classifier";
 import { MediaObserver } from "../observers/media-observer";
 import { SpeedArbiter } from "../core/speed-arbiter";
-import { formatRate, MIN_SPEED, MIN_OVERLAY_WIDTH, MIN_OVERLAY_HEIGHT, RateSource } from "../core/constants";
-import { VelocityControllerElement, registerVelocityController } from "../ui/overlay/velocity-controller";
+import { formatRate, MIN_SPEED, MIN_OVERLAY_WIDTH, MIN_OVERLAY_HEIGHT } from "../core/constants";
+import {
+  OverlayConfig,
+  VelocityControllerElement,
+  registerVelocityController,
+} from "../ui/overlay/velocity-controller";
 import { HUDToastElement, registerHUDToast } from "../ui/overlay/hud-toast";
 import { FullscreenObserver } from "../observers/fullscreen-observer";
 import { SiteHandlerRegistry } from "../sites/registry";
 import { YouTubeHandler } from "../sites/youtube";
 import { NetflixHandler } from "../sites/netflix";
+
+function formatHintKey(binding?: ShortcutBinding): string {
+  if (!binding || !binding.enabled) return "";
+  const parts: string[] = [];
+  if (binding.ctrl) parts.push("Ctrl");
+  if (binding.alt) parts.push("Alt");
+  if (binding.shift) parts.push("Shift");
+  if (binding.meta) parts.push("Cmd");
+  parts.push(binding.code.replace(/^Key/, "").replace(/^Digit/, ""));
+  return parts.join("+");
+}
 
 class VelocityMainRuntime {
   private settings: SettingsV1 = DEFAULT_SETTINGS;
@@ -32,6 +47,10 @@ class VelocityMainRuntime {
   private arbiters = new WeakMap<HTMLMediaElement, SpeedArbiter>();
   private overlays = new WeakMap<HTMLMediaElement, VelocityControllerElement>();
   private toasts = new WeakMap<HTMLMediaElement, HUDToastElement>();
+  private userDismissedOverlays = new WeakSet<HTMLMediaElement>();
+  private lastOverlayEnabled: boolean | null = null;
+  private lastStartHidden: boolean | null = null;
+  private lastPosition: { xRatio: number; yRatio: number } | null = null;
 
   constructor() {
     registerVelocityController();
@@ -43,9 +62,23 @@ class VelocityMainRuntime {
     this.actionHandler = new ActionHandler(this.selectionManager, {
       onOverlayToggle: () => this.toggleAllOverlays(),
       onActionExecuted: (action, targetController) => this.handleActionExecuted(action, targetController),
+      onPiPResult: (entered, targetController) => {
+        const toast = this.toasts.get(targetController.media);
+        if (!toast) return;
+        if (entered === true) {
+          toast.show("PiP On", "🖼️");
+        } else if (entered === false) {
+          toast.show("PiP Off", "🖼️");
+        } else {
+          toast.show("PiP Unavailable", "⚠️");
+        }
+      },
     });
 
-    this.shortcutManager = new ShortcutManager(this.actionHandler, this.settings.shortcuts);
+    this.shortcutManager = new ShortcutManager(
+      this.actionHandler,
+      this.resolveEffectiveShortcuts(this.settings)
+    );
 
     this.mediaObserver = new MediaObserver({
       onMediaFound: (el) => this.handleMediaFound(el),
@@ -55,6 +88,42 @@ class VelocityMainRuntime {
     this.fullscreenObserver = new FullscreenObserver((isFullscreen, fsElem) => {
       this.handleFullscreenChange(isFullscreen, fsElem);
     });
+  }
+
+  private resolveEffectiveShortcuts(settings: SettingsV1): ShortcutBinding[] {
+    return settings.shortcuts.map((b) => {
+      if (b.id === "seek.rewind" && b.action.type === "seek.relative") {
+        return { ...b, action: { type: "seek.relative", seconds: -settings.rewindSeconds } };
+      }
+      if (b.id === "seek.advance" && b.action.type === "seek.relative") {
+        return { ...b, action: { type: "seek.relative", seconds: settings.advanceSeconds } };
+      }
+      return b;
+    });
+  }
+
+  private buildOverlayConfig(media?: HTMLMediaElement): OverlayConfig {
+    const byId = new Map(this.settings.shortcuts.map((b) => [b.id, b]));
+    return {
+      opacity: this.settings.overlay.opacity,
+      customCss: this.settings.overlay.customCss,
+      speedStep: this.settings.speedStep,
+      rewindSeconds: this.settings.rewindSeconds,
+      advanceSeconds: this.settings.advanceSeconds,
+      shortcutHints: {
+        rewind: formatHintKey(byId.get("seek.rewind")),
+        slower: formatHintKey(byId.get("speed.decrease")),
+        faster: formatHintKey(byId.get("speed.increase")),
+        advance: formatHintKey(byId.get("seek.advance")),
+        reset: formatHintKey(byId.get("speed.reset")),
+        toggle: formatHintKey(byId.get("overlay.toggle")),
+      },
+      onDismiss: media
+        ? () => {
+            this.userDismissedOverlays.add(media);
+          }
+        : undefined,
+    };
   }
 
   init(): void {
@@ -102,6 +171,9 @@ class VelocityMainRuntime {
             activeRate: activeCtrl ? activeCtrl.desiredRate : this.settings.defaultSpeed,
             activeMuted: activeCtrl ? activeCtrl.media.muted : false,
             activePaused: activeCtrl ? activeCtrl.media.paused : true,
+            audioGain: activeCtrl ? activeCtrl.getAudioGain() : 1.0,
+            silenceSkipEnabled: activeCtrl ? activeCtrl.silenceSkipEnabled : false,
+            preservesPitch: activeCtrl ? activeCtrl.preservesPitch : true,
           },
         })
       );
@@ -111,8 +183,26 @@ class VelocityMainRuntime {
   private applySettings(newSettings: SettingsV1): void {
     this.settings = newSettings;
     this.siteRuleEngine.updateSettings(newSettings);
-    this.shortcutManager.setShortcuts(newSettings.shortcuts);
+    this.actionHandler.setDefaults({
+      speedStep: newSettings.speedStep,
+      preferredSpeed: newSettings.preferredSpeed,
+    });
+    this.shortcutManager.setShortcuts(this.resolveEffectiveShortcuts(newSettings));
     const siteConfig = this.siteRuleEngine.resolveSiteConfig(window.location);
+
+    const startHidden = Boolean(newSettings.startHidden);
+    const overlaySettingChanged =
+      this.lastOverlayEnabled === null ||
+      this.lastOverlayEnabled !== siteConfig.overlayEnabled ||
+      this.lastStartHidden !== startHidden;
+    const positionChanged =
+      this.lastPosition === null ||
+      Math.abs(this.lastPosition.xRatio - newSettings.overlay.position.xRatio) > 0.0001 ||
+      Math.abs(this.lastPosition.yRatio - newSettings.overlay.position.yRatio) > 0.0001;
+
+    this.lastOverlayEnabled = siteConfig.overlayEnabled;
+    this.lastStartHidden = startHidden;
+    this.lastPosition = { ...newSettings.overlay.position };
 
     for (const ctrl of this.mediaRegistry.getAll()) {
       const arbiter = this.arbiters.get(ctrl.media);
@@ -122,8 +212,17 @@ class VelocityMainRuntime {
 
       const overlay = this.overlays.get(ctrl.media);
       if (overlay) {
-        overlay.setVisible(siteConfig.overlayEnabled && !this.settings.startHidden);
-        overlay.setPosition(newSettings.overlay.position);
+        overlay.applyConfig(this.buildOverlayConfig(ctrl.media));
+
+        if (!siteConfig.overlayEnabled) {
+          overlay.setVisible(false);
+        } else if (overlaySettingChanged && !this.userDismissedOverlays.has(ctrl.media)) {
+          overlay.setVisible(!startHidden);
+        }
+
+        if (positionChanged) {
+          overlay.setPosition(newSettings.overlay.position);
+        }
       }
     }
   }
@@ -169,7 +268,7 @@ class VelocityMainRuntime {
         break;
       }
       case "pip.toggle":
-        toast.show("Picture-in-Picture", "🖼️");
+        // Handled asynchronously in onPiPResult once the browser resolves the request
         break;
       case "silence.skip.toggle": {
         const enabled = targetController ? targetController.silenceSkipEnabled : false;
@@ -231,6 +330,7 @@ class VelocityMainRuntime {
         this.overlays.delete(ctrl.media);
         this.toasts.delete(ctrl.media);
         this.arbiters.delete(ctrl.media);
+        this.userDismissedOverlays.delete(ctrl.media);
       },
     });
 
@@ -259,27 +359,51 @@ class VelocityMainRuntime {
   private isEligibleForOverlay(media: HTMLMediaElement): boolean {
     if (media.tagName.toLowerCase() === "audio") return false;
     const rect = media.getBoundingClientRect();
-    if (rect.width > 0 && rect.width < MIN_OVERLAY_WIDTH && rect.height > 0 && rect.height < MIN_OVERLAY_HEIGHT) {
-      return false; // Skip tiny tracker or banner videos
+    if (
+      (rect.width > 0 && rect.width < MIN_OVERLAY_WIDTH) ||
+      (rect.height > 0 && rect.height < MIN_OVERLAY_HEIGHT)
+    ) {
+      return false; // Skip tiny trackers or thin banner strips
     }
     return true;
+  }
+
+  private resolveSafeContainer(media: HTMLMediaElement): HTMLElement | null {
+    const siteHandler = this.siteHandlerRegistry.findHandler(window.location);
+    const preferred = siteHandler?.getMediaContainer?.(media);
+    let candidate = (preferred || media.parentElement || media.parentNode) as HTMLElement | null;
+    const mediaRect = media.getBoundingClientRect();
+
+    // Skip wrappers that cannot form a reliable containing block (e.g. display: contents / inline / collapsed)
+    while (candidate && candidate !== document.documentElement) {
+      if (!(candidate instanceof HTMLElement)) break;
+      const computed = window.getComputedStyle(candidate);
+      const isNonBox = computed.display === "contents" || computed.display === "inline";
+      const rect = candidate.getBoundingClientRect();
+      const isCollapsedAroundVisibleMedia =
+        mediaRect.width > 10 && mediaRect.height > 10 && (rect.width < 1 || rect.height < 1);
+
+      if (!isNonBox && !isCollapsedAroundVisibleMedia) {
+        if (computed.position === "static") {
+          candidate.style.position = "relative";
+        }
+        return candidate;
+      }
+
+      candidate = candidate.parentElement;
+    }
+
+    return null;
   }
 
   private mountOverlay(media: HTMLMediaElement, controller: MediaController): VelocityControllerElement | null {
     if (this.overlays.has(media)) return this.overlays.get(media) ?? null;
 
-    // Find closest container wrapper or player shell from site handler
-    const siteHandler = this.siteHandlerRegistry.findHandler(window.location);
-    const container = (siteHandler?.getMediaContainer?.(media) || media.parentElement || media.parentNode) as HTMLElement | null;
+    const container = this.resolveSafeContainer(media);
     if (!container) return null;
 
-    // Ensure container has relative/absolute positioning context
-    const computed = window.getComputedStyle(container);
-    if (computed.position === "static") {
-      container.style.position = "relative";
-    }
-
     const overlay = new VelocityControllerElement();
+    overlay.applyConfig(this.buildOverlayConfig(media));
     container.appendChild(overlay);
 
     overlay.attachController(controller, container, this.settings.overlay.position);
@@ -288,8 +412,7 @@ class VelocityMainRuntime {
   }
   private mountToast(media: HTMLMediaElement): HUDToastElement | null {
     if (this.toasts.has(media)) return this.toasts.get(media) ?? null;
-    const siteHandler = this.siteHandlerRegistry.findHandler(window.location);
-    const container = (siteHandler?.getMediaContainer?.(media) || media.parentElement || media.parentNode) as HTMLElement | null;
+    const container = this.resolveSafeContainer(media);
     if (!container) return null;
 
     const toast = new HUDToastElement();
@@ -304,19 +427,29 @@ class VelocityMainRuntime {
       const overlay = this.overlays.get(ctrl.media);
       if (overlay) {
         const isHidden = overlay.getAttribute("data-hidden") === "true";
+        if (isHidden) {
+          this.userDismissedOverlays.delete(ctrl.media);
+        } else {
+          this.userDismissedOverlays.add(ctrl.media);
+        }
         overlay.setVisible(isHidden);
       }
     }
   }
 
-  private handleFullscreenChange(_isFullscreen: boolean, fsElem: Element | null): void {
-    if (!fsElem) return;
-
-    for (const ctrl of this.mediaRegistry.getAll()) {
-      const overlay = this.overlays.get(ctrl.media);
-      if (overlay && ctrl.media.parentElement) {
-        overlay.updatePositionStyles();
+  private handleFullscreenChange(_isFullscreen: boolean, _fsElem: Element | null): void {
+    const refreshPositions = () => {
+      for (const ctrl of this.mediaRegistry.getAll()) {
+        const overlay = this.overlays.get(ctrl.media);
+        if (overlay) {
+          overlay.updatePositionStyles();
+        }
       }
+    };
+
+    refreshPositions();
+    if (typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(refreshPositions);
     }
   }
 }

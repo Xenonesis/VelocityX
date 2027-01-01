@@ -1,12 +1,17 @@
 import { SettingsV1, SiteRule } from "../../storage/schema";
 import { DEFAULT_SETTINGS } from "../../storage/defaults";
 import { migrateSettings } from "../../storage/migrations";
-import { DEFAULT_SHORTCUTS, ShortcutBinding } from "../../core/shortcut-manager";
+import {
+  DEFAULT_SHORTCUTS,
+  ShortcutBinding,
+  detectShortcutConflicts,
+} from "../../core/shortcut-manager";
 
 const SETTINGS_KEY = "velocitySettings";
 
 let settings: SettingsV1 = structuredClone(DEFAULT_SETTINGS);
 let toastTimer: number | null = null;
+let recordingCleanup: (() => void) | null = null;
 
 async function initOptions() {
   await loadSettings();
@@ -75,6 +80,10 @@ function populateForm() {
 function renderShortcuts() {
   const tbody = document.getElementById("shortcuts-body");
   if (!tbody) return;
+  if (recordingCleanup) {
+    recordingCleanup();
+    recordingCleanup = null;
+  }
   tbody.innerHTML = "";
 
   const actionLabels: Record<string, string> = {
@@ -87,20 +96,42 @@ function renderShortcuts() {
     "overlay.toggle": "Toggle controller visibility",
     "marker.set": "Set video marker",
     "marker.jump": "Jump to video marker",
+    "pip.toggle": "Toggle Picture-in-Picture",
+    "silence.skip.toggle": "Toggle Silence Skip",
   };
+
+  const conflicts = detectShortcutConflicts(settings.shortcuts);
 
   settings.shortcuts.forEach((binding, index) => {
     const tr = document.createElement("tr");
 
-    // Action name
+    // Action name + conflict warnings
     const tdAction = document.createElement("td");
-    tdAction.textContent = actionLabels[binding.id] || binding.id;
+    const actionLabel = document.createElement("span");
+    actionLabel.textContent = actionLabels[binding.id] || binding.id;
+    tdAction.appendChild(actionLabel);
 
-    // Shortcut keys representation
+    const rowConflicts = conflicts.get(binding.id);
+    if (rowConflicts && rowConflicts.length > 0) {
+      for (const c of rowConflicts) {
+        const warn = document.createElement("span");
+        warn.className = `conflict-badge ${c.kind}`;
+        warn.textContent = c.kind === "duplicate" ? "Duplicate" : "YT conflict";
+        warn.title = c.message;
+        tdAction.appendChild(warn);
+      }
+    }
+
+    // Interactive shortcut key recorder button
     const tdKeys = document.createElement("td");
-    const badge = document.createElement("span");
-    badge.className = "key-badge";
+    const badge = document.createElement("button");
+    badge.type = "button";
+    badge.className = "key-badge key-recorder";
     badge.textContent = formatShortcutBadge(binding);
+    badge.title = "Click to rebind shortcut (Esc to cancel)";
+    badge.addEventListener("click", () => {
+      startShortcutRecording(index, badge);
+    });
     tdKeys.appendChild(badge);
 
     // Enabled checkbox
@@ -112,6 +143,7 @@ function renderShortcuts() {
     input.checked = binding.enabled;
     input.addEventListener("change", async () => {
       settings.shortcuts[index].enabled = input.checked;
+      renderShortcuts();
       await saveSettings();
     });
     const slider = document.createElement("span");
@@ -125,6 +157,70 @@ function renderShortcuts() {
     tr.appendChild(tdStatus);
     tbody.appendChild(tr);
   });
+}
+
+function startShortcutRecording(index: number, button: HTMLButtonElement): void {
+  if (recordingCleanup) {
+    recordingCleanup();
+    recordingCleanup = null;
+  }
+
+  const originalText = button.textContent;
+  button.classList.add("recording");
+  button.textContent = "Press key...";
+
+  const modifierCodes = new Set([
+    "ControlLeft",
+    "ControlRight",
+    "ShiftLeft",
+    "ShiftRight",
+    "AltLeft",
+    "AltRight",
+    "MetaLeft",
+    "MetaRight",
+  ]);
+
+  const onKeyDown = async (e: KeyboardEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (e.code === "Escape") {
+      cleanup();
+      button.textContent = originalText;
+      return;
+    }
+
+    if (modifierCodes.has(e.code)) {
+      return;
+    }
+
+    settings.shortcuts[index] = {
+      ...settings.shortcuts[index],
+      code: e.code,
+      ctrl: e.ctrlKey || e.metaKey,
+      alt: e.altKey,
+      shift: e.shiftKey,
+      meta: false,
+    };
+
+    cleanup();
+    renderShortcuts();
+    await saveSettings();
+  };
+
+  const cleanup = () => {
+    button.classList.remove("recording");
+    window.removeEventListener("keydown", onKeyDown, true);
+    recordingCleanup = null;
+  };
+
+  recordingCleanup = () => {
+    button.classList.remove("recording");
+    button.textContent = originalText;
+    window.removeEventListener("keydown", onKeyDown, true);
+  };
+
+  window.addEventListener("keydown", onKeyDown, true);
 }
 
 function formatShortcutBadge(binding: ShortcutBinding): string {

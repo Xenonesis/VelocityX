@@ -2,10 +2,16 @@
   all: initial !important;
   display: block !important;
   position: absolute !important;
+  top: var(--velocity-top, 0px) !important;
+  left: var(--velocity-left, 0px) !important;
+  right: auto !important;
+  bottom: auto !important;
+  margin: 0 !important;
+  transform: none !important;
   z-index: 2147483647 !important;
-  font-family: sans-serif !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
   font-size: 13px !important;
-  line-height: 1.8em !important;
+  line-height: 1.4 !important;
   user-select: none !important;
   -webkit-user-select: none !important;
   pointer-events: auto !important;
@@ -19,26 +25,33 @@
 #controller {
   display: inline-flex;
   align-items: center;
-  position: absolute;
+  position: relative;
   top: 0;
   left: 0;
-  background: black;
-  color: white;
-  border-radius: 6px;
-  padding: 4px;
-  margin: 10px 10px 10px 15px;
+  margin: 0;
+  background: rgba(10, 12, 16, 0.84);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+  border-radius: 999px;
+  padding: 4px 8px;
   cursor: default;
   white-space: nowrap;
-  opacity: 0.3;
+  opacity: var(--velocity-idle-opacity, 0.55);
   box-sizing: border-box;
-  transition: opacity 0.2s ease;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  transition: opacity 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
 }
 
 #controller:hover,
+#controller:focus-within,
 #controller.expanded,
-#controller.dragging {
-  opacity: 0.7 !important;
+#controller.dragging,
+#controller.active-feedback {
+  opacity: 0.94 !important;
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
 }
 
 #controller.dragging {
@@ -50,99 +63,143 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.8em;
-  height: 1.4em;
+  min-width: 3.2em;
+  height: 22px;
   text-align: center;
   vertical-align: middle;
   box-sizing: border-box;
   touch-action: none;
-  font-family: sans-serif;
-  font-size: 14px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+  padding: 0 3px;
+  transition: color 0.18s ease, text-shadow 0.18s ease;
+}
+
+.draggable::after {
+  content: "×";
+  font-size: 11px;
   font-weight: 600;
-  color: #ffffff;
-  padding: 0 2px;
-  transition: margin-right 0.2s ease;
+  opacity: 0.55;
+  margin-left: 1px;
+}
+
+.draggable.modified {
+  color: #7dd3fc;
 }
 
 .draggable:active {
   cursor: grabbing;
 }
 
-#controller:hover > .draggable,
-#controller.expanded > .draggable {
-  margin-right: 0.5em;
-}
-
 #controls {
-  display: none;
+  display: inline-flex;
   vertical-align: middle;
   align-items: center;
   gap: 2px;
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  margin-left: 0;
+  transition: max-width 0.22s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.16s ease, margin-left 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 #controller:hover #controls,
+#controller:focus-within #controls,
 #controller.expanded #controls,
 #controller.dragging #controls {
-  display: inline-flex;
+  max-width: 180px;
+  opacity: 1;
+  pointer-events: auto;
+  margin-left: 5px;
+}
+
+.ctrl-divider {
+  width: 1px;
+  height: 14px;
+  background: rgba(255, 255, 255, 0.16);
+  margin: 0 3px;
+  flex-shrink: 0;
 }
 
 button.ctrl-btn {
-  opacity: 1;
+  opacity: 0.86;
   cursor: pointer;
-  color: black;
-  background: white;
-  font-weight: normal;
-  border-radius: 5px;
-  padding: 1px 5px 2px 5px;
-  font-size: 13px;
-  line-height: 16px;
-  border: 0px solid white;
-  font-family: "Lucida Console", Monaco, monospace;
-  margin: 0px 2px;
-  transition: background 0.15s ease, color 0.15s ease;
+  color: #e2e8f0;
+  background: transparent;
+  font-weight: 600;
+  border-radius: 999px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.1s ease;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+button.ctrl-btn svg {
+  width: 13px;
+  height: 13px;
+  pointer-events: none;
 }
 
 button.ctrl-btn:focus {
   outline: 0;
 }
 
+button.ctrl-btn:focus-visible {
+  outline: 2px solid #38e1ff;
+  outline-offset: 1px;
+  opacity: 1;
+}
+
 button.ctrl-btn:hover {
   opacity: 1;
-  background: #2196f3;
+  background: rgba(255, 255, 255, 0.14);
   color: #ffffff;
 }
 
 button.ctrl-btn:active {
-  background: #1976d2;
+  background: rgba(56, 225, 255, 0.28);
   color: #ffffff;
-  font-weight: bold;
+  transform: scale(0.92);
 }
 
 button.ctrl-btn.rw {
-  opacity: 0.65;
+  color: #cbd5e1;
+  opacity: 0.78;
 }
 
 button.ctrl-btn.rw:hover {
   opacity: 1;
+  color: #ffffff;
 }
 
 button.ctrl-btn.close-btn {
-  font-size: 14px;
-  padding: 1px 6px;
-  opacity: 0.75;
+  color: #94a3b8;
+  opacity: 0.72;
+}
+
+button.ctrl-btn.close-btn svg {
+  width: 12px;
+  height: 12px;
 }
 
 button.ctrl-btn.close-btn:hover {
-  background: #e53935;
+  background: rgba(239, 68, 68, 0.85);
   color: #ffffff;
   opacity: 1;
 }
 
 .rate-badge.highlight {
-  color: #64b5f6 !important;
-  text-shadow: 0 0 8px rgba(100, 181, 246, 0.9) !important;
+  color: #38e1ff !important;
+  text-shadow: 0 0 8px rgba(56, 225, 255, 0.75) !important;
 }

@@ -70,4 +70,29 @@ describe("MediaObserver", () => {
     expect(removed).toContain(video);
     observer.disconnect();
   });
+
+  it("discovers and observes videos inside newly added shadow roots", async () => {
+    const found: HTMLMediaElement[] = [];
+    const observer = new MediaObserver({
+      onMediaFound: (el) => found.push(el),
+    });
+
+    observer.observe(container);
+
+    const host = document.createElement("div");
+    const shadow = host.attachShadow({ mode: "open" });
+    const initialShadowVideo = document.createElement("video");
+    shadow.appendChild(initialShadowVideo);
+    container.appendChild(host);
+
+    await Promise.resolve();
+    expect(found).toContain(initialShadowVideo);
+
+    const laterShadowVideo = document.createElement("video");
+    shadow.appendChild(laterShadowVideo);
+    await Promise.resolve();
+    expect(found).toContain(laterShadowVideo);
+
+    observer.disconnect();
+  });
 });

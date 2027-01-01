@@ -31,6 +31,8 @@ describe("Overlay UI & VelocityControllerElement", () => {
     overlay.attachController(controller, container, { xRatio: 0.05, yRatio: 0.1 });
     expect(overlay.style.left).toBe("40px"); // 0.05 * 800
     expect(overlay.style.top).toBe("45px"); // 0.1 * 450
+    expect(overlay.style.getPropertyValue("--velocity-left")).toBe("40px");
+    expect(overlay.style.getPropertyValue("--velocity-top")).toBe("45px");
 
     overlay.destroy();
   });
@@ -232,8 +234,169 @@ describe("Overlay UI & VelocityControllerElement", () => {
 
     expect(saveSpy).not.toHaveBeenCalled();
     expect(overlay.style.left).not.toContain("NaN");
+    expect(overlay.style.left).toBe("0px");
+    expect(overlay.style.top).toBe("0px");
 
     window.removeEventListener("velocity:storage:save-position", saveSpy);
+    overlay.destroy();
+  });
+
+  it("pins default top-left anchor below fullscreen header chrome", () => {
+    const fsContainer = document.createElement("div");
+    Object.defineProperty(fsContainer, "getBoundingClientRect", {
+      value: () => ({ left: 0, top: 0, width: 1920, height: 1080 }),
+      configurable: true,
+    });
+    document.body.appendChild(fsContainer);
+
+    const origFs = Object.getOwnPropertyDescriptor(document, "fullscreenElement");
+    Object.defineProperty(document, "fullscreenElement", {
+      value: fsContainer,
+      configurable: true,
+    });
+
+    const overlay = new VelocityControllerElement();
+    fsContainer.appendChild(overlay);
+    overlay.attachController(controller, fsContainer, { xRatio: 0.02, yRatio: 0.02 });
+
+    expect(overlay.style.left).toBe("38px"); // 0.02 * 1920
+    expect(overlay.style.top).toBe("72px"); // clamped below fullscreen title bar
+
+    // Custom dragged position outside default corner is respected verbatim
+    overlay.setPosition({ xRatio: 0.2, yRatio: 0.1 });
+    expect(overlay.style.left).toBe("384px");
+    expect(overlay.style.top).toBe("108px");
+
+    if (origFs) {
+      Object.defineProperty(document, "fullscreenElement", origFs);
+    } else {
+      Object.defineProperty(document, "fullscreenElement", { value: null, configurable: true });
+    }
+    overlay.destroy();
+    fsContainer.remove();
+  });
+
+  it("applies safe top clearance for full-viewport iframe players even without fullscreenElement", () => {
+    const origW = window.innerWidth;
+    const origH = window.innerHeight;
+    Object.defineProperty(window, "innerWidth", { value: 1920, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: 1080, configurable: true });
+
+    const vpContainer = document.createElement("div");
+    Object.defineProperty(vpContainer, "getBoundingClientRect", {
+      value: () => ({ left: 0, top: 0, width: 1920, height: 1080 }),
+      configurable: true,
+    });
+    document.body.appendChild(vpContainer);
+
+    const overlay = new VelocityControllerElement();
+    vpContainer.appendChild(overlay);
+    overlay.attachController(controller, vpContainer, { xRatio: 0.02, yRatio: 0.02 });
+
+    expect(overlay.style.left).toBe("38px");
+    expect(overlay.style.top).toBe("72px");
+
+    Object.defineProperty(window, "innerWidth", { value: origW, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: origH, configurable: true });
+    overlay.destroy();
+    vpContainer.remove();
+  });
+
+  it("applies safe top clearance for non-fullscreen players at default corner", () => {
+    const overlay = new VelocityControllerElement();
+    container.appendChild(overlay);
+    // container is 800x450; 0.02 ratio would be (16, 9) without safe clearance
+    overlay.attachController(controller, container, { xRatio: 0.02, yRatio: 0.02 });
+
+    expect(overlay.style.left).toBe("16px");
+    expect(overlay.style.top).toBe("52px");
+
+    // Dragged position outside default corner is respected verbatim
+    overlay.setPosition({ xRatio: 0.1, yRatio: 0.1 });
+    expect(overlay.style.left).toBe("80px");
+    expect(overlay.style.top).toBe("45px");
+
+    overlay.destroy();
+  });
+
+  it("does not apply non-fullscreen safe top offset to compact players under 240px tall", () => {
+    const compact = document.createElement("div");
+    Object.defineProperty(compact, "getBoundingClientRect", {
+      value: () => ({ left: 0, top: 0, width: 320, height: 180 }),
+      configurable: true,
+    });
+    document.body.appendChild(compact);
+
+    const overlay = new VelocityControllerElement();
+    compact.appendChild(overlay);
+    overlay.attachController(controller, compact, { xRatio: 0.02, yRatio: 0.02 });
+
+    expect(overlay.style.left).toBe("6px");
+    expect(overlay.style.top).toBe("4px");
+
+    overlay.destroy();
+    compact.remove();
+  });
+
+  it("clamps overlay coordinates inside container bounds using pill dimensions", () => {
+    const overlay = new VelocityControllerElement();
+    container.appendChild(overlay);
+    // @ts-expect-error - internal pillElem mock
+    Object.defineProperty(overlay.pillElem, "getBoundingClientRect", {
+      value: () => ({ left: 0, top: 0, width: 60, height: 32 }),
+      configurable: true,
+    });
+
+    overlay.attachController(controller, container, { xRatio: 0.95, yRatio: 0.95 });
+    expect(overlay.style.left).toBe("740px"); // 800 - 60
+    expect(overlay.style.top).toBe("418px"); // 450 - 32
+
+    overlay.destroy();
+  });
+
+  it("applies opacity, custom CSS, step sizes, tooltips, and onDismiss callback", () => {
+    const overlay = new VelocityControllerElement();
+    const onDismiss = vi.fn();
+    container.appendChild(overlay);
+    overlay.attachController(controller, container);
+    overlay.applyConfig({
+      opacity: 0.45,
+      customCss: "#controller { border-radius: 6px; }",
+      speedStep: 0.25,
+      rewindSeconds: 5,
+      advanceSeconds: 15,
+      shortcutHints: { rewind: "Q", slower: "A", faster: "D", advance: "E", reset: "R", toggle: "V" },
+      onDismiss,
+    });
+
+    expect(overlay.style.getPropertyValue("--velocity-idle-opacity")).toBe("0.45");
+    // @ts-expect-error - internal customStyleElem inspection
+    expect(overlay.customStyleElem.textContent).toContain("border-radius: 6px");
+    // @ts-expect-error - internal button inspection
+    expect(overlay.rewindBtn.title).toContain("Rewind 5s (Q)");
+    // @ts-expect-error - internal button inspection
+    expect(overlay.slowerBtn.title).toContain("−0.25× (A)");
+
+    // Clicking inside the SVG child triggers the button action via closest("[data-action]")
+    // @ts-expect-error - internal button inspection
+    const fasterSvg = overlay.fasterBtn.querySelector("svg")!;
+    fasterSvg.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(controller.desiredRate).toBe(1.25);
+
+    // Rate badge marks non-1.00 speeds as modified
+    overlay.updateRateDisplay(1.25);
+    // @ts-expect-error - internal rateBadge inspection
+    expect(overlay.rateBadge.classList.contains("modified")).toBe(true);
+    overlay.updateRateDisplay(1.0);
+    // @ts-expect-error - internal rateBadge inspection
+    expect(overlay.rateBadge.classList.contains("modified")).toBe(false);
+
+    // Close button triggers onDismiss
+    // @ts-expect-error - internal closeBtn inspection
+    overlay.closeBtn.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(overlay.getAttribute("data-hidden")).toBe("true");
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+
     overlay.destroy();
   });
 });

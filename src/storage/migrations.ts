@@ -44,19 +44,30 @@ export function migrateSettings(raw: unknown): SettingsV1 {
     settings.rememberPlaybackSpeed = data.rememberPlaybackSpeed;
   }
 
+  if (typeof data.audioBoolean === "boolean") {
+    settings.audioBoolean = data.audioBoolean;
+  }
+
+  if (typeof data.startHidden === "boolean") {
+    settings.startHidden = data.startHidden;
+  }
+
   if (typeof data.lastSpeed === "number" && Number.isFinite(data.lastSpeed)) {
     settings.lastSpeed = clamp(normalizeRate(data.lastSpeed), MIN_SPEED, MAX_SPEED);
   }
 
   if (data.domainSpeeds && typeof data.domainSpeeds === "object") {
     const speeds = data.domainSpeeds as Record<string, unknown>;
-    const validMap: Record<string, number> = {};
+    const validEntries: Array<[string, number]> = [];
     for (const [domain, spd] of Object.entries(speeds)) {
       if (typeof spd === "number" && Number.isFinite(spd)) {
-        validMap[domain] = clamp(normalizeRate(spd), MIN_SPEED, MAX_SPEED);
+        validEntries.push([domain, clamp(normalizeRate(spd), MIN_SPEED, MAX_SPEED)]);
       }
     }
-    settings.domainSpeeds = validMap;
+    // Cap domainSpeeds to keep chrome.storage.sync well within its 8KB item quota
+    const MAX_DOMAIN_SPEEDS = 50;
+    const trimmed = validEntries.slice(-MAX_DOMAIN_SPEEDS);
+    settings.domainSpeeds = Object.fromEntries(trimmed);
   }
 
   // Overlay validation

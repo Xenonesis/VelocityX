@@ -89,7 +89,7 @@ export const DEFAULT_SHORTCUTS: ShortcutBinding[] = [
     code: "KeyM",
     ctrl: false,
     alt: false,
-    shift: false,
+    shift: true,
     meta: false,
     enabled: true,
   },
@@ -99,7 +99,7 @@ export const DEFAULT_SHORTCUTS: ShortcutBinding[] = [
     code: "KeyJ",
     ctrl: false,
     alt: false,
-    shift: false,
+    shift: true,
     meta: false,
     enabled: true,
   },
@@ -119,7 +119,7 @@ export const DEFAULT_SHORTCUTS: ShortcutBinding[] = [
     code: "KeyK",
     ctrl: false,
     alt: false,
-    shift: false,
+    shift: true,
     meta: false,
     enabled: true,
   },
@@ -149,6 +149,68 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   }
 
   return false;
+}
+
+export const YOUTUBE_NATIVE_CONFLICT_CODES = new Set(["KeyK", "KeyJ", "KeyM"]);
+
+export function isYouTubeHost(hostname: string): boolean {
+  const norm = hostname.toLowerCase();
+  return norm === "youtube.com" || norm.endsWith(".youtube.com");
+}
+
+export function isYouTubeNativeConflict(binding: ShortcutBinding): boolean {
+  return (
+    binding.enabled &&
+    !binding.ctrl &&
+    !binding.alt &&
+    !binding.shift &&
+    !binding.meta &&
+    YOUTUBE_NATIVE_CONFLICT_CODES.has(binding.code)
+  );
+}
+
+export interface ShortcutConflict {
+  kind: "duplicate" | "youtube";
+  message: string;
+}
+
+export function detectShortcutConflicts(shortcuts: ShortcutBinding[]): Map<string, ShortcutConflict[]> {
+  const conflicts = new Map<string, ShortcutConflict[]>();
+  const comboMap = new Map<string, string[]>();
+
+  const addConflict = (id: string, conflict: ShortcutConflict) => {
+    const list = conflicts.get(id) ?? [];
+    list.push(conflict);
+    conflicts.set(id, list);
+  };
+
+  for (const b of shortcuts) {
+    if (!b.enabled) continue;
+    const key = `${b.ctrl ? "C" : ""}${b.alt ? "A" : ""}${b.shift ? "S" : ""}${b.meta ? "M" : ""}:${b.code}`;
+    const ids = comboMap.get(key) ?? [];
+    ids.push(b.id);
+    comboMap.set(key, ids);
+
+    if (isYouTubeNativeConflict(b)) {
+      addConflict(b.id, {
+        kind: "youtube",
+        message: "Conflicts with YouTube player key (auto-skipped on YouTube)",
+      });
+    }
+  }
+
+  for (const ids of comboMap.values()) {
+    if (ids.length > 1) {
+      for (const id of ids) {
+        addConflict(id, {
+          kind: "duplicate",
+          message: "Duplicate key binding",
+        });
+      }
+    }
+  }
+
+  return conflicts;
 }
 
 export class ShortcutManager {
@@ -194,8 +256,15 @@ export class ShortcutManager {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    const onYouTube = typeof window !== "undefined" && isYouTubeHost(window.location.hostname);
+
     for (const binding of this.shortcuts) {
       if (!binding.enabled) continue;
+
+      // Don't hijack YouTube's native K (play/pause), J (rewind 10s), or M (mute)
+      if (onYouTube && isYouTubeNativeConflict(binding)) {
+        continue;
+      }
 
       const codeMatches = binding.code === e.code;
       const ctrlMatches = binding.ctrl === (e.ctrlKey || e.metaKey);

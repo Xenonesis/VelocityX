@@ -54,7 +54,17 @@ class IsolatedBridge {
           if (!this.currentSettings.domainSpeeds) {
             this.currentSettings.domainSpeeds = {};
           }
-          this.currentSettings.domainSpeeds[domain.toLowerCase()] = speed;
+          const key = domain.toLowerCase();
+          // Re-insert so recently updated domains remain at the tail
+          delete this.currentSettings.domainSpeeds[key];
+          this.currentSettings.domainSpeeds[key] = speed;
+          const keys = Object.keys(this.currentSettings.domainSpeeds);
+          const MAX_DOMAIN_SPEEDS = 50;
+          if (keys.length > MAX_DOMAIN_SPEEDS) {
+            for (const oldKey of keys.slice(0, keys.length - MAX_DOMAIN_SPEEDS)) {
+              delete this.currentSettings.domainSpeeds[oldKey];
+            }
+          }
         }
         this.debounceSave();
       }

@@ -8,6 +8,7 @@ export interface MediaObserverCallbacks {
 export class MediaObserver {
   private observer: MutationObserver | null = null;
   private readonly callbacks: MediaObserverCallbacks;
+  private readonly observedRoots = new WeakSet<Node>();
   private isObserving = false;
 
   constructor(callbacks: MediaObserverCallbacks) {
@@ -21,33 +22,40 @@ export class MediaObserver {
     if (this.isObserving) return;
     this.isObserving = true;
 
-    // 1. Initial lightweight query on provided root
-    this.discoverMediaInSubtree(root);
-
-    // 2. Observe subtree mutations
     this.observer = new MutationObserver((records) => {
       for (const record of records) {
-        // Inspect added nodes
         for (let i = 0; i < record.addedNodes.length; i++) {
           const node = record.addedNodes[i];
+          if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) {
+            continue;
+          }
           this.discoverMediaInSubtree(node);
         }
 
-        // Inspect removed nodes
         if (this.callbacks.onMediaRemoved) {
           for (let i = 0; i < record.removedNodes.length; i++) {
             const node = record.removedNodes[i];
+            if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) {
+              continue;
+            }
             this.handleRemovedSubtree(node);
           }
         }
       }
     });
 
+    this.attachToRoot(root);
+    this.discoverMediaInSubtree(root);
+  }
+
+  private attachToRoot(root: Node): void {
+    if (!this.observer || this.observedRoots.has(root)) return;
     try {
       this.observer.observe(root, {
         childList: true,
         subtree: true,
       });
+      this.observedRoots.add(root);
     } catch (err) {
       console.warn("[Velocity] MutationObserver failed to attach:", err);
     }
@@ -56,6 +64,15 @@ export class MediaObserver {
   private discoverMediaInSubtree(node: Node): void {
     if (isMediaElement(node)) {
       this.callbacks.onMediaFound(node);
+    }
+
+    if (node instanceof Element && node.shadowRoot) {
+      this.attachToRoot(node.shadowRoot);
+      this.discoverMediaInSubtree(node.shadowRoot);
+    }
+
+    if (node instanceof Element && node.childElementCount === 0) {
+      return;
     }
 
     if (node instanceof Element || node instanceof Document || node instanceof DocumentFragment) {
@@ -67,23 +84,32 @@ export class MediaObserver {
         }
       }
 
-      // Deep Shadow DOM discovery for custom web components
-      const allElements = node.querySelectorAll("*");
-      for (let i = 0; i < allElements.length; i++) {
-        const el = allElements[i];
-        if (el.shadowRoot) {
-          this.discoverMediaInSubtree(el.shadowRoot);
+      // Inspect shadow hosts via TreeWalker without allocating a full NodeList on every mutation
+      if (typeof document.createTreeWalker === "function") {
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT);
+        let current = walker.nextNode();
+        while (current) {
+          if (current instanceof Element && current.shadowRoot) {
+            this.attachToRoot(current.shadowRoot);
+            this.discoverMediaInSubtree(current.shadowRoot);
+          }
+          current = walker.nextNode();
         }
       }
     }
-
-    if (node instanceof Element && node.shadowRoot) {
-      this.discoverMediaInSubtree(node.shadowRoot);
-    }
   }
+
   private handleRemovedSubtree(node: Node): void {
     if (isMediaElement(node)) {
       this.callbacks.onMediaRemoved?.(node);
+    }
+
+    if (node instanceof Element && node.shadowRoot) {
+      this.handleRemovedSubtree(node.shadowRoot);
+    }
+
+    if (node instanceof Element && node.childElementCount === 0) {
+      return;
     }
 
     if (node instanceof Element || node instanceof DocumentFragment) {
@@ -94,10 +120,6 @@ export class MediaObserver {
           this.callbacks.onMediaRemoved?.(descendant);
         }
       }
-    }
-
-    if (node instanceof Element && node.shadowRoot) {
-      this.handleRemovedSubtree(node.shadowRoot);
     }
   }
 

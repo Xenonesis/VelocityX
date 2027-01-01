@@ -27,7 +27,7 @@ export const DEFAULT_SETTINGS: SettingsV1 = {
       xRatio: 0.02,
       yRatio: 0.02,
     },
-    opacity: 0.3,
+    opacity: 0.55,
     customCss: "",
   },
   shortcuts: DEFAULT_SHORTCUTS,

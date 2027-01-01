@@ -296,7 +296,11 @@ async function runE2ETests() {
       Math.abs(afterDrag.left - beforeDrag.left) > 50,
       `HUD left should move on drag (before ${beforeDrag.left}, after ${afterDrag.left})`
     );
-    console.log(`   ✅ HUD dragged: left=${afterDrag.left}px top=${afterDrag.top}px`);
+    assert(
+      Math.abs(afterDrag.x - beforeDrag.x) > 50 && Math.abs(afterDrag.y - beforeDrag.y) > 40,
+      `HUD rendered rect must visually move on drag (before ${beforeDrag.x}/${beforeDrag.y}, after ${afterDrag.x}/${afterDrag.y})`
+    );
+    console.log(`   ✅ HUD dragged: left=${afterDrag.left}px top=${afterDrag.top}px (rect ${Math.round(afterDrag.x)}/${Math.round(afterDrag.y)})`);
 
     await dragPage.reload({ waitUntil: "networkidle0" });
     await dragPage.waitForSelector("velocity-controller", { timeout: 5000 });

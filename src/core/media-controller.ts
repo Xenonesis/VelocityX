@@ -24,8 +24,10 @@ export class MediaController {
   private readonly audioBooster: AudioBooster;
   preservesPitch = true;
   silenceSkipEnabled = false;
+  silenceSkipSpeed = 3.0;
   private silenceDetector: SilenceDetector | null = null;
   private rateBeforeSilence: number | null = null;
+  private isApplyingSilenceBoost = false;
   desiredRate: number;
   observedRate: number;
   lastSource: RateSource = "initial";
@@ -87,6 +89,10 @@ export class MediaController {
   setRate(targetRate: number, source: RateSource = "extension"): void {
     if (this.destroyed) return;
     const clamped = clamp(normalizeRate(targetRate), MIN_SPEED, MAX_SPEED);
+    // If user manually overrides speed while silence skip is boosted, don't revert it later
+    if (!this.isApplyingSilenceBoost && this.rateBeforeSilence !== null && source === "extension") {
+      this.rateBeforeSilence = null;
+    }
     this.desiredRate = clamped;
     this.lastSource = source;
     this.lastInteractionAt = Date.now();
@@ -262,11 +268,21 @@ export class MediaController {
               if (this.rateBeforeSilence === null) {
                 this.rateBeforeSilence = this.desiredRate;
               }
-              this.setRate(Math.max(this.desiredRate, 3.0), "extension");
+              this.isApplyingSilenceBoost = true;
+              try {
+                this.setRate(Math.max(this.desiredRate, this.silenceSkipSpeed), "extension");
+              } finally {
+                this.isApplyingSilenceBoost = false;
+              }
             } else if (this.rateBeforeSilence !== null) {
               const restore = this.rateBeforeSilence;
               this.rateBeforeSilence = null;
-              this.setRate(restore, "extension");
+              this.isApplyingSilenceBoost = true;
+              try {
+                this.setRate(restore, "extension");
+              } finally {
+                this.isApplyingSilenceBoost = false;
+              }
             }
           },
         });
@@ -277,7 +293,12 @@ export class MediaController {
       if (this.rateBeforeSilence !== null) {
         const restore = this.rateBeforeSilence;
         this.rateBeforeSilence = null;
-        this.setRate(restore, "extension");
+        this.isApplyingSilenceBoost = true;
+        try {
+          this.setRate(restore, "extension");
+        } finally {
+          this.isApplyingSilenceBoost = false;
+        }
       }
     }
 

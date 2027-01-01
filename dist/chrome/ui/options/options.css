@@ -470,6 +470,46 @@ body {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 
+.key-recorder {
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.key-recorder:hover {
+  border-color: var(--signal-cyan);
+  background-color: #222731;
+}
+
+.key-recorder.recording {
+  border-color: var(--signal-amber);
+  color: var(--signal-amber);
+  background-color: rgba(245, 158, 11, 0.12);
+}
+
+.conflict-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  vertical-align: middle;
+}
+
+.conflict-badge.youtube {
+  background-color: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: #fbbf24;
+}
+
+.conflict-badge.duplicate {
+  background-color: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
 .card-footer {
   display: flex;
   justify-content: flex-end;

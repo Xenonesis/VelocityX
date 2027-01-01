@@ -19,18 +19,37 @@ export type MediaAction =
   | { type: "pip.toggle" }
   | { type: "silence.skip.toggle"; enabled?: boolean };
 
+export interface ActionDefaults {
+  speedStep: number;
+  preferredSpeed: number;
+}
+
 export interface ActionHandlerCallbacks {
   onOverlayToggle?: () => void;
   onActionExecuted?: (action: MediaAction, targetController: MediaController | null) => void;
+  onPiPResult?: (entered: boolean | null, targetController: MediaController) => void;
 }
 
 export class ActionHandler {
   private readonly selectionManager: SelectionManager;
   private readonly callbacks: ActionHandlerCallbacks;
+  private defaults: ActionDefaults = {
+    speedStep: DEFAULT_STEP,
+    preferredSpeed: DEFAULT_PREFERRED_SPEED,
+  };
 
   constructor(selectionManager: SelectionManager, callbacks: ActionHandlerCallbacks = {}) {
     this.selectionManager = selectionManager;
     this.callbacks = callbacks;
+  }
+
+  setDefaults(defaults: Partial<ActionDefaults>): void {
+    if (typeof defaults.speedStep === "number" && Number.isFinite(defaults.speedStep)) {
+      this.defaults.speedStep = defaults.speedStep;
+    }
+    if (typeof defaults.preferredSpeed === "number" && Number.isFinite(defaults.preferredSpeed)) {
+      this.defaults.preferredSpeed = defaults.preferredSpeed;
+    }
   }
 
   /**
@@ -50,10 +69,10 @@ export class ActionHandler {
 
     switch (action.type) {
       case "speed.increase":
-        controller.increaseRate(action.step ?? DEFAULT_STEP);
+        controller.increaseRate(action.step ?? this.defaults.speedStep);
         break;
       case "speed.decrease":
-        controller.decreaseRate(action.step ?? DEFAULT_STEP);
+        controller.decreaseRate(action.step ?? this.defaults.speedStep);
         break;
       case "speed.set":
         controller.setRate(action.value, "extension");
@@ -62,7 +81,7 @@ export class ActionHandler {
         controller.resetRate(action.target ?? NORMAL_SPEED);
         break;
       case "speed.preferred.toggle":
-        controller.togglePreferredRate(action.preferred ?? DEFAULT_PREFERRED_SPEED);
+        controller.togglePreferredRate(action.preferred ?? this.defaults.preferredSpeed);
         break;
       case "seek.relative":
         controller.seekBy(action.seconds);
@@ -85,9 +104,25 @@ export class ActionHandler {
       case "pitch.toggle":
         controller.togglePitch();
         break;
-      case "pip.toggle":
-        controller.togglePictureInPicture().catch(() => {});
+      case "pip.toggle": {
+        const wasInPiP =
+          typeof document !== "undefined" && document.pictureInPictureElement === controller.media;
+        controller
+          .togglePictureInPicture()
+          .then((entered) => {
+            if (entered) {
+              this.callbacks.onPiPResult?.(true, controller);
+            } else if (wasInPiP) {
+              this.callbacks.onPiPResult?.(false, controller);
+            } else {
+              this.callbacks.onPiPResult?.(null, controller);
+            }
+          })
+          .catch(() => {
+            this.callbacks.onPiPResult?.(null, controller);
+          });
         break;
+      }
       case "silence.skip.toggle":
         controller.toggleSilenceSkip(action.enabled);
         break;

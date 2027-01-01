@@ -1,7 +1,4 @@
-interface CustomWindowAudio extends Window {
-  AudioContext?: typeof AudioContext;
-  webkitAudioContext?: typeof AudioContext;
-}
+import { MediaAudioGraph } from "./audio-graph";
 
 export interface SilenceDetectorOptions {
   thresholdDb?: number; // default -45 dB
@@ -12,17 +9,17 @@ export interface SilenceDetectorOptions {
 
 export class SilenceDetector {
   private readonly media: HTMLMediaElement;
+  private readonly graph: MediaAudioGraph;
   private readonly options: Required<SilenceDetectorOptions>;
-  private audioCtx: AudioContext | null = null;
-  private sourceNode: MediaElementAudioSourceNode | null = null;
-  private analyserNode: AnalyserNode | null = null;
   private timerId: number | null = null;
   private silentSince: number | null = null;
   private currentlySilent = false;
+  private retained = false;
   private destroyed = false;
 
   constructor(media: HTMLMediaElement, options: SilenceDetectorOptions) {
     this.media = media;
+    this.graph = MediaAudioGraph.forElement(media);
     this.options = {
       thresholdDb: options.thresholdDb ?? -45,
       minSilenceMs: options.minSilenceMs ?? 500,
@@ -33,7 +30,11 @@ export class SilenceDetector {
 
   start(): void {
     if (this.destroyed || this.timerId !== null) return;
-    this.ensureGraph();
+    if (!this.retained) {
+      this.graph.retain();
+      this.retained = true;
+    }
+    this.graph.ensureInitialized();
     this.timerId = window.setInterval(() => this.checkAudioLevel(), this.options.checkIntervalMs);
   }
 
@@ -49,37 +50,16 @@ export class SilenceDetector {
     }
   }
 
-  private ensureGraph(): void {
-    if (this.audioCtx && this.analyserNode) return;
-    try {
-      const win = window as CustomWindowAudio;
-      const AudioCtx = win.AudioContext || win.webkitAudioContext;
-      if (!AudioCtx) return;
-
-      this.audioCtx = new AudioCtx();
-      this.sourceNode = this.audioCtx.createMediaElementSource(this.media);
-      this.analyserNode = this.audioCtx.createAnalyser();
-      this.analyserNode.fftSize = 256;
-
-      this.sourceNode.connect(this.analyserNode);
-      this.analyserNode.connect(this.audioCtx.destination);
-    } catch (err) {
-      console.warn("[Velocity] SilenceDetector audio graph setup warning:", err);
-    }
-  }
-
   private checkAudioLevel(): void {
-    if (this.destroyed || !this.analyserNode || this.media.paused) {
+    const analyserNode = this.graph.getAnalyserNode();
+    if (this.destroyed || !analyserNode || this.media.paused) {
       return;
     }
 
-    if (this.audioCtx && this.audioCtx.state === "suspended") {
-      this.audioCtx.resume().catch(() => {});
-      return;
-    }
+    this.graph.resumeIfSuspended();
 
-    const dataArray = new Float32Array(this.analyserNode.fftSize);
-    this.analyserNode.getFloatTimeDomainData(dataArray);
+    const dataArray = new Float32Array(analyserNode.fftSize);
+    analyserNode.getFloatTimeDomainData(dataArray);
 
     let sumSquares = 0;
     for (let i = 0; i < dataArray.length; i++) {
@@ -111,17 +91,9 @@ export class SilenceDetector {
   destroy(): void {
     this.destroyed = true;
     this.stop();
-    try {
-      this.analyserNode?.disconnect();
-      this.sourceNode?.disconnect();
-      if (this.audioCtx && this.audioCtx.state !== "closed") {
-        this.audioCtx.close().catch(() => {});
-      }
-    } catch {
-      // Ignored
+    if (this.retained) {
+      this.retained = false;
+      this.graph.release();
     }
-    this.audioCtx = null;
-    this.sourceNode = null;
-    this.analyserNode = null;
   }
 }

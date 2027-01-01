@@ -77,4 +77,28 @@ describe("Storage Migrations & Validation", () => {
     expect(result.siteRules[0].match).toBe("youtube.com");
     expect(result.siteRules[0].defaultSpeed).toBe(1.5);
   });
+
+  it("preserves audioBoolean and startHidden flags", () => {
+    const result = migrateSettings({
+      schemaVersion: 2,
+      audioBoolean: false,
+      startHidden: true,
+    });
+
+    expect(result.audioBoolean).toBe(false);
+    expect(result.startHidden).toBe(true);
+  });
+
+  it("caps domainSpeeds to 50 entries to protect sync storage quota", () => {
+    const domainSpeeds: Record<string, number> = {};
+    for (let i = 0; i < 65; i++) {
+      domainSpeeds[`site${i}.example.com`] = 1.5;
+    }
+
+    const result = migrateSettings({ schemaVersion: 2, domainSpeeds });
+    const keys = Object.keys(result.domainSpeeds ?? {});
+    expect(keys).toHaveLength(50);
+    expect(keys).not.toContain("site0.example.com");
+    expect(keys).toContain("site64.example.com");
+  });
 });

@@ -54,16 +54,41 @@ async function queryTabMediaState() {
         statusText.textContent = `${response.mediaCount} active media element(s)`;
       }
       updateSpeedDisplay(response.activeRate);
+      if (typeof response.audioGain === "number" && Number.isFinite(response.audioGain)) {
+        updateBoostDisplay(response.audioGain);
+      }
+      const silenceToggle = document.getElementById("silence-skip-toggle") as HTMLInputElement | null;
+      if (silenceToggle && typeof response.silenceSkipEnabled === "boolean") {
+        silenceToggle.checked = response.silenceSkipEnabled;
+      }
     } else {
       if (statusBadge) statusBadge.classList.remove("active");
       if (statusText) statusText.textContent = "No media detected on page";
       updateSpeedDisplay(currentSettings.defaultSpeed);
+      updateBoostDisplay(1.0);
     }
   } catch {
     if (statusBadge) statusBadge.classList.remove("active");
     if (statusText) statusText.textContent = "No media detected on page";
     updateSpeedDisplay(currentSettings.defaultSpeed);
+    updateBoostDisplay(1.0);
   }
+}
+
+function updateBoostDisplay(gain: number) {
+  const boostDisplay = document.getElementById("boost-display");
+  if (boostDisplay) {
+    boostDisplay.textContent = `${Math.round(gain * 100)}%`;
+  }
+  const boostButtons = document.querySelectorAll<HTMLButtonElement>(".boost-btn[data-boost]");
+  boostButtons.forEach((btn) => {
+    const val = parseFloat(btn.dataset.boost || "1.0");
+    if (Math.abs(val - gain) < 0.05) {
+      btn.classList.add("active");
+    } else {
+      btn.classList.remove("active");
+    }
+  });
 }
 
 function updateSpeedDisplay(rate: number) {
@@ -124,19 +149,10 @@ function setupEventListeners() {
   });
 
   const boostButtons = document.querySelectorAll<HTMLButtonElement>(".boost-btn[data-boost]");
-  const boostDisplay = document.getElementById("boost-display");
   boostButtons.forEach((btn) => {
-    const boost = parseFloat(btn.dataset.boost || "1.0");
-    if (Math.abs(boost - 1.0) < 0.01) {
-      btn.classList.add("active");
-    }
     btn.addEventListener("click", async () => {
       const bVal = parseFloat(btn.dataset.boost || "1.0");
-      if (boostDisplay) {
-        boostDisplay.textContent = `${Math.round(bVal * 100)}%`;
-      }
-      boostButtons.forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
+      updateBoostDisplay(bVal);
       await sendActionToTab({ type: "audio.boost.set", value: bVal });
     });
   });
